@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Noform, light II</title>
+<style>
+/* The logo on a screen, photographed live. Each subpixel is six small screens stacked edge to edge, showing the
+   logo in that subpixel's light; their other subpixels are off, and off is never dark: the backlight leaks.
+   So every part of every screen holds something. What you see far away is the average of what is there up close.
+   Camera: off the screen's pitch, turned by your hand, smear, noise, sharpening. */
+html,body{margin:0;height:100%;background:#19181d;overflow:hidden;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;cursor:crosshair}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const SHOT=`precision highp float;uniform sampler2D L;
+const vec3 C=vec3(169.,200.,240.)/255.,BK=vec3(.105,.1,.125);
+const float K0=1.1,LA=773./1605.;const vec2 OFF=vec2(31.7,12.3);
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+uniform vec2 P,VC,VF,X0;uniform float LW,Z,NJ,TH,KS,RS,W1,W2,DEP0,LK,HI,EX,NORM;uniform sampler2D TB;
+const float GAP=.35,EP=.04;
+float raw(vec2 c){vec2 uv=(c+.5-OFF)/vec2(LW,LW*LA)+.5;return (uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.)?0.:texture2D(L,uv).a;}
+float soft(vec2 s){vec2 uv=(s-OFF)/vec2(LW,LW*LA)+.5;return (uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.)?0.:texture2D(L,uv).a;}
+/* the grid between subpixels: a dark film, not black; what is under it still shows */
+float film(vec2 f){float sub=fract(f.x*3.);return mix(GAP,1.,smoothstep(.1,.16,sub)*(1.-smoothstep(.84,.9,sub))*smoothstep(.02,.05,f.y)*(1.-smoothstep(.95,.98,f.y)));}
+vec3 ch(float k){return k<.5?vec3(1,0,0):k<1.5?vec3(0,1,0):vec3(0,0,1);}
+/* a pixel's value. The first screen is full colour. Deeper, a screen shows the logo in the light of the subpixel
+   it lives in; its other subpixels are off, and off is never dark: the backlight leaks through */
+vec3 pv(float a,float mode,float b){return mode<0.?b*mix(BK,C,a):b*(EP+ch(mode)*(LK-EP+(HI-LK)*a));}
+/* the light at a point of a pixel. Each subpixel is six screens stacked edge to edge, showing the logo in its light */
+vec3 sub(vec2 f,vec3 p,out vec3 id){float k=floor(f.x*3.);vec3 e=ch(k);float I=dot(p,e)*NORM;
+ float fm=film(f);vec3 base=I*fm*(EP+e*(1.-EP));id=p;
+ if(W1<=0.)return base;
+ vec2 sb=X0+vec2(fract(f.x*3.)*RS,fract(f.y*6.)*RS*.5);
+ vec3 mid=I*fm*(EP+e*(LK-EP+(HI-LK)*soft(sb)));vec3 im=I*fm*pv(soft(sb),k,1.);
+ if(W2<=0.){id=mix(p,im,W1);return mix(base,mid,W1);}
+ vec2 fb=fract(sb);float kb=floor(fb.x*3.);
+ vec3 ex=ch(kb)*NORM*film(fb)*I*fm*(kb==k?LK+(HI-LK)*raw(floor(sb)):EP);
+ id=mix(p,mix(im,I*fm*pv(raw(floor(sb)),k,1.),W2),W1);
+ return mix(base,mix(mid,ex,W2),W1);}
+void main(){vec2 u=vec2(gl_FragCoord.x,P.y-gl_FragCoord.y),o=u-P*.5;
+ float r2=dot(o,o)/dot(P*.5,P*.5),k=K0*KS*(1.+.02*r2)/Z;mat2 RT=mat2(cos(TH),sin(TH),-sin(TH),cos(TH));
+ float sm=mix(max(1.,floor(3.*K0/Z+.5))*Z/K0,.8,smoothstep(2.5,4.,Z));
+ vec3 acc=vec3(0),idl=vec3(0);
+ for(int j=0;j<16;j++){if(float(j)>=NJ)break;for(int i=0;i<4;i++){vec2 d=o+((vec2(float(i),float(j))+.5)/vec2(4.,NJ)-.5)*vec2(.8,sm);
+  vec2 s=RT*(d*k)+VF;s.x+=(.15*(h(vec2(floor(u.y/9.),3.1))-.5)+.25*(h(vec2(floor(u.x/2.),floor(u.y/23.)))-.5))*K0/Z;
+  vec2 sa=VC+s;vec3 lt,id;
+  if(DEP0>.5){vec3 p=pv(raw(VC+floor(s)),-1.,1.);lt=sub(fract(s),p,id);}
+  else{/* which screen of this level the point is on: its light, its colour, and where it sits in the pixel above */
+   vec2 ij=clamp(floor((sa-X0)/vec2(RS,RS*.5)),vec2(-1.,-3.),vec2(1.,3.));vec4 t=texture2D(TB,(ij+vec2(1.5,3.5))/vec2(3.,7.));
+   float b=exp2((t.r*65280.+t.g*255.)/65535.*64.-32.),k=floor(t.b*3.+.5),r=floor(t.a*5.+.5);
+   vec2 x=sa-ij*vec2(RS,RS*.5);vec3 p=pv(raw(floor(x)),k,b);lt=sub(fract(x),p,id);
+   float m=film(vec2((k+(x.x-X0.x)/RS)/3.,(r+(x.y-X0.y)/(RS*.5))/6.));lt*=m;id*=m;}
+  acc+=lt;idl+=id;}}
+ float n=4.*NJ;vec3 e=acc/n*EX+.015,I=idl/n*EX+.015;
+ float g=smoothstep(1.6,8.,Z);
+ e=I+(e-I)*mix(.34,.9,g);
+ float l=dot(e,vec3(.3,.5,.2)),li=dot(I,vec3(.3,.5,.2));
+ e=mix(I*(l/max(li,.02))*.92+e*.08,e,g);
+ e+=(h(u+.37)-.5)*mix(.045,.02,smoothstep(.15,.5,li))+(vec3(h(u+1.1),h(u+2.3),h(u+3.7))-.5)*.006;
+ gl_FragColor=vec4(e*vec3(.905,.985,.99),li);}`;
+const SHOW=`precision highp float;uniform sampler2D T;uniform vec2 P;uniform float t;
+vec4 g(vec2 p){return texture2D(T,p/P);}
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){vec2 p=gl_FragCoord.xy;vec4 c=g(p);float b=0.,w=0.;
+ for(int j=-4;j<=4;j++)for(int i=-4;i<=4;i++){vec2 o=vec2(float(i),float(j));float k=exp(-dot(o,o)/(2.*2.6*2.6));b+=g(p+o).a*k;w+=k;}
+ float r=c.a-b/w;vec3 rim=r>0.?r*3.4*vec3(1.,1.05,.75):vec3(r*.3);
+ float y=1.-p.y/P.y,ph=fract(y*.85-t*.055),band=exp(-pow((ph-.5)/.16,2.));
+ vec3 col=(c.rgb+rim)*(1.-.13*band)+(h(p+fract(t*7.3)*91.)-.5)*.018;
+ gl_FragColor=vec4(clamp(col,0.,1.),1.);}`;
+const VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+const cv=document.getElementById('c'),gl=cv.getContext('webgl',{preserveDrawingBuffer:true});
+function prog(fs){const p=gl.createProgram();for(const [t,s] of [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,fs]]){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));gl.attachShader(p,o)}
+ gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);return p}
+const shot=prog(SHOT),show=prog(SHOW);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const tex=(w,h,src)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+ if(src)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+ for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);return t};
+const U=(p,n)=>gl.getUniformLocation(p,n);
+const K0=1.1,OFF=[31.7,12.3],LA=773/1605,BKc=[.105,.1,.125],Cc=[169/255,200/255,240/255],LUM=[.3,.5,.2];
+let logo=null,photo=null,fb=gl.createFramebuffer(),PW=0,PH=0,LWv=0,D=1,AL=null,AW=0,AH=0;
+let Z=1,V=[0,0],depth=0,stack=[],EX=1,dirty=true,moving=false,mt=0;
+let th=.004,ks=1,thT=.004,ksT=1;            /* camera angle and pitch, eased toward the hand */
+const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
+function logoAt(c,n){const u=(c[0]-n[0]+.5-OFF[0])/LWv+.5,v=(c[1]-n[1]+.5-OFF[1])/(LWv*LA)+.5;
+ return u<0||u>=1||v<0||v>=1?0:AL[(Math.floor(v*AH)*AW+Math.floor(u*AW))*4+3]/255}
+function meanAlpha(){let t=0;for(let i=3;i<AL.length;i+=4)t+=AL[i];return t/(AL.length/4)/255}
+function showPass(t){gl.viewport(0,0,PW,PH);gl.useProgram(show);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,photo);
+ gl.uniform1i(U(show,'T'),0);gl.uniform2f(U(show,'P'),PW,PH);gl.uniform1f(U(show,'t'),t);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+function touched(){moving=true;clearTimeout(mt);mt=setTimeout(()=>{moving=false;dirty=true},160);dirty=true}
+function fbSize(){D=Math.min(devicePixelRatio||1,2);PW=cv.width=Math.round(innerWidth*D);PH=cv.height=Math.round(innerHeight*D);
+ photo=tex(PW,PH);gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,photo,0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ LWv=Math.min(PW*.86,PH*.86/LA)*K0;Z=1;V=[0,0];depth=0;stack=[];EX=1;dirty=true}
+function begin(){gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.viewport(0,0,PW,PH);gl.useProgram(shot);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,logo);
+ const s=[V[0]*K0+OFF[0],V[1]*K0+OFF[1]],c=[Math.floor(s[0]),Math.floor(s[1])];
+ gl.uniform1i(U(shot,'L'),0);gl.uniform2f(U(shot,'P'),PW,PH);gl.uniform2f(U(shot,'VC'),c[0],c[1]);gl.uniform2f(U(shot,'VF'),s[0]-c[0],s[1]-c[1]);
+ gl.uniform1f(U(shot,'LW'),LWv);gl.uniform1f(U(shot,'Z'),Z);gl.uniform1f(U(shot,'EX'),EX);
+ gl.uniform1f(U(shot,'NJ'),moving?5:16);gl.uniform1f(U(shot,'TH'),th);gl.uniform1f(U(shot,'KS'),ks)}
+function end(){gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
+const meter=()=>target();
+const LK=.3,GAP=.35,EP=.04;let NORM=3;let RS=1000,ZW=3000,HI=5,MODE=-1,X0=[0,0];
+const raw=c=>logoAt(c,[0,0]);
+const filmJ=f=>{const u=((f[0]*3)%1+1)%1,y=f[1];return GAP+(1-GAP)*ss(.1,.16,u)*(1-ss(.84,.9,u))*ss(.02,.05,y)*(1-ss(.95,.98,y))};
+const pvv=(a,mode)=>mode<0?[0,1,2].map(k=>BKc[k]+(Cc[k]-BKc[k])*a):[0,1,2].map(k=>k===mode?LK+(HI-LK)*a:EP);
+/* where you are: from the first screen down, the pixel and the small screen in it (subpixel k, row r) at every level */
+const clone=p=>p.map(e=>({c:[e.c[0],e.c[1]],k:e.k,r:e.r}));
+/* the light of the screen a path ends in, traced from the top (log, so no level can run out of numbers) */
+function lB(p){let L=0;for(let l=0;l<p.length;l++){const e=p[l],mode=l?p[l-1].k:-1;L+=Math.log(pvv(raw(e.c),mode)[e.k]*NORM);
+ if(l<p.length-1){const n=p[l+1].c;L+=Math.log(filmJ([(e.k+(n[0]+.5-X0[0])/RS)/3,(e.r+(n[1]+.5-X0[1])/(RS/2))/6]))}}return L}
+/* the screen i across and j down from this one: step through the pixel, and through the screens above when it runs out */
+function shift(p,L,i,j){const e=p[L];const k=e.k+i,r=e.r+j,cx=Math.floor(k/3),cy=Math.floor(r/6);e.k=k-3*cx;e.r=r-6*cy;e.c=[e.c[0]+cx,e.c[1]+cy];
+ if(L>0){const dx=Math.floor((e.c[0]-X0[0])/RS),dy=Math.floor((e.c[1]-X0[1])/(RS/2));if(dx||dy){e.c=[e.c[0]-dx*RS,e.c[1]-dy*RS/2];shift(p,L-1,dx,dy)}}}
+/* the screens around the view, each traced from the top: light relative to the middle one, colour, place in its pixel */
+let TBL=[];const tb=gl.createTexture(),tbData=new Uint8Array(3*7*4);
+function table(){TBL=[];if(!depth)return;const L0=lB(stack);
+ for(let j=-3;j<=3;j++)for(let i=-1;i<=1;i++){const p=clone(stack);shift(p,depth-1,i,j);const e=p[depth-1];TBL.push({b:Math.exp(lB(p)-L0),k:e.k,r:e.r})}}
+function upload(){TBL.forEach((t,n)=>{const u=Math.round((Math.min(32,Math.max(-32,Math.log2(t.b)))+32)/64*65535);tbData.set([u>>8,u&255,Math.round(t.k*255/3),Math.round(t.r*255/5)],n*4)});
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tb);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,3,7,0,gl.RGBA,gl.UNSIGNED_BYTE,tbData);
+ for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);gl.activeTexture(gl.TEXTURE0)}
+/* the pixel at a point of this level, the same way the shader finds it */
+function pixAt(s){if(!depth){const c=[Math.floor(s[0]),Math.floor(s[1])];return {p:pvv(raw(c),-1),f:[s[0]-c[0],s[1]-c[1]],m:1}}
+ const i=Math.max(-1,Math.min(1,Math.floor((s[0]-X0[0])/RS))),j=Math.max(-3,Math.min(3,Math.floor((s[1]-X0[1])/(RS/2)))),t=TBL[(j+3)*3+i+1];
+ const x=[s[0]-i*RS,s[1]-j*RS/2],c=[Math.floor(x[0]),Math.floor(x[1])];
+ return {p:pvv(raw(c),t.k).map(v=>v*t.b),f:[x[0]-c[0],x[1]-c[1]],m:filmJ([(t.k+(x[0]-X0[0])/RS)/3,(t.r+(x[1]-X0[1])/(RS/2))/6])}}
+function size(){fbSize();RS=4*Math.round(LWv/.86/4);ZW=RS*3;MODE=-1;X0=[Math.floor(OFF[0])-RS/2,Math.floor(OFF[1])-RS/4];
+ {let t=0,n=0;for(let i=0;i<300;i++)for(let j=0;j<100;j++){const x=(i+.5)/300,y=(j+.5)/100,u=(x*3)%1;t+=GAP+(1-GAP)*ss(.1,.16,u)*(1-ss(.84,.9,u))*ss(.02,.05,y)*(1-ss(.95,.98,y));n++}NORM=3/(t/n)}
+ const cov=meanAlpha()*LWv*LWv*LA/(RS*RS*.5);HI=LK+(1-LK)/cov;
+ {const z=Z,v=V;Z=1;V=[0,0];TL=1;TL=meterRaw()[0];Z=z;V=v}}
+/* keep the view's middle on the middle screen; the light you see does not change, only how it is counted */
+function recentre(){if(!depth)return;const s=[V[0]*K0+OFF[0],V[1]*K0+OFF[1]],i=Math.floor((s[0]-X0[0])/RS),j=Math.floor((s[1]-X0[1])/(RS/2));if(!i&&!j)return;
+ const L0=lB(stack);shift(stack,depth-1,i,j);V=[V[0]-i*RS/K0,V[1]-j*RS/2/K0];EX*=Math.exp(lB(stack)-L0);MODE=stack[depth-1].k}
+function down1(){const s=[V[0]*K0+OFF[0],V[1]*K0+OFF[1]],c=[Math.floor(s[0]),Math.floor(s[1])],f=[s[0]-c[0],s[1]-c[1]];
+ const k=Math.min(2,Math.floor(f[0]*3)),r=Math.min(5,Math.floor(f[1]*6)),L0=lB(stack);stack.push({c,k,r});depth++;EX*=Math.exp(lB(stack)-L0);MODE=k;
+ V=[(X0[0]+(f[0]*3-k)*RS-OFF[0])/K0,(X0[1]+(f[1]*6-r)*RS/2-OFF[1])/K0];Z/=ZW}
+function up1(){const s=[V[0]*K0+OFF[0],V[1]*K0+OFF[1]],L0=lB(stack),e=stack.pop();depth--;EX*=Math.exp(lB(stack)-L0);MODE=depth?stack[depth-1].k:-1;
+ V=[(e.c[0]+(e.k+(s[0]-X0[0])/RS)/3-OFF[0])/K0,(e.c[1]+(e.r+(s[1]-X0[1])/(RS/2))/6-OFF[1])/K0];Z*=ZW}
+function shootPass(){recentre();table();upload();begin();const spx=Z/K0/3;
+ gl.uniform1i(U(shot,'TB'),1);gl.uniform2f(U(shot,'X0'),X0[0],X0[1]);gl.uniform1f(U(shot,'DEP0'),depth?0:1);
+ gl.uniform1f(U(shot,'RS'),RS);gl.uniform1f(U(shot,'LK'),LK);gl.uniform1f(U(shot,'HI'),HI);gl.uniform1f(U(shot,'NORM'),NORM);
+ gl.uniform1f(U(shot,'W1'),ss(.5,3,spx));gl.uniform1f(U(shot,'W2'),ss(.08,.4,Z/(K0*ZW)));end()}
+/* zoom about a screen point; once one of those small screens fills the view, it becomes the screen */
+function zoomAt(x,y,f){const ox=x*D-PW/2,oy=y*D-PH/2;let nz=Z*f;if(depth===0&&nz<1)nz=1;
+ V=[V[0]+ox/Z-ox/nz,V[1]+oy/Z-oy/nz];Z=nz;recentre();
+ if(Z>=ZW)down1();else if(Z<1&&depth>0)up1();recentre();
+ if(depth===0&&Z===1)V=[0,0];touched()}
+/* the camera meters the whole frame, like a phone, through the same trace as the picture:
+   it exposes for the average and keeps the brightest light from blowing out */
+const lumOf=k=>LUM[k]+EP*(1-LUM[k]);let TL=.2;
+function meterRaw(){recentre();table();let sum=0,pk=0;const N=9,rp=ss(2,8,Z/K0),q=ss(.004,.03,Z/ZW);
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const ox=((i+.5)/N-.5)*PW,oy=((j+.5)/N-.5)*PH;
+  const s=[(V[0]+ox/Z)*K0+OFF[0],(V[1]+oy/Z)*K0+OFF[1]],{p:p0,f,m}=pixAt(s),p=p0.map(x=>x*m),k=Math.min(2,Math.floor(f[0]*3)),v=p[k]*NORM*filmJ(f);
+  const pa=p[0]*LUM[0]+p[1]*LUM[1]+p[2]*LUM[2];sum+=pa+(v*lumOf(k)-pa)*rp;
+  pk=Math.max(pk,Math.max(...p)+(v*(1+(HI-1)*q)-Math.max(...p))*rp)}
+ return [sum/(N*N),pk]}
+function target(){const [a,pk]=meterRaw();return Math.min(TL/Math.max(.005,a),3.5/Math.max(.01,pk))}
+window.zoomAt=zoomAt;window.view=()=>({Z,V,depth,MODE,ZW,EX,HI,th,ks});
+function aim(x,y){thT=.004+(x/innerWidth-.5)*.035;ksT=1+(y/innerHeight-.5)*.06}
+cv.addEventListener('wheel',e=>{e.preventDefault();hand();zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*.0025))},{passive:false});
+const pts=new Map();let pinch=0,mid=null;
+let down={t:0,x:0,y:0},dive=null,last=performance.now(),idle=0;
+const hand=()=>{last=performance.now();dive=null;idle=0};
+cv.addEventListener('pointerdown',e=>{hand();down={t:performance.now(),x:e.clientX,y:e.clientY};try{cv.setPointerCapture(e.pointerId)}catch(_){}pts.set(e.pointerId,[e.clientX,e.clientY]);pinch=0;mid=null;if(e.pointerType!=='mouse'&&pts.size===1)aim(e.clientX,e.clientY)});
+cv.addEventListener('pointermove',e=>{const prev=pts.get(e.pointerId);
+ if(!prev){if(e.pointerType==='mouse'){last=performance.now();idle=0;aim(e.clientX,e.clientY)}return}
+ pts.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pts.size===1){if(e.pointerType==='mouse'){V=[V[0]-(e.clientX-prev[0])*D/Z,V[1]-(e.clientY-prev[1])*D/Z];touched()}else aim(e.clientX,e.clientY)}
+ else if(pts.size===2){const [a,b]=[...pts.values()],dd=Math.hypot(a[0]-b[0],a[1]-b[1]),m=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  if(mid&&Z>1){V=[V[0]-(m[0]-mid[0])*D/Z,V[1]-(m[1]-mid[1])*D/Z]}
+  if(pinch)zoomAt(m[0],m[1],dd/pinch);else touched();pinch=dd;mid=m}});
+/* double tap: dive one level into the logo under the finger, slow in, slow out */
+let tap=null;
+const up=e=>{const was=pts.get(e.pointerId);pts.delete(e.pointerId);pinch=0;mid=null;
+ if(e.type==='pointerup'&&was&&!pts.size&&performance.now()-down.t<250&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<12){
+  const n=performance.now();if(tap&&n-tap.t<350&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)<30){dive={x:e.clientX,y:e.clientY,t0:n,L:0};tap=null}else tap={t:n,x:e.clientX,y:e.clientY}}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+addEventListener('resize',size);
+let prevT=0;
+(function loop(now){requestAnimationFrame(loop);if(!logo)return;const dt=Math.min(.1,(now-(prevT||now))/1000);prevT=now;
+ if(dive){const u=Math.min(1,(now-dive.t0)/5000),L=Math.log(ZW)*(.5-.5*Math.cos(Math.PI*u));zoomAt(dive.x,dive.y,Math.exp(L-dive.L));dive.L=L;if(u>=1)dive=null}
+ /* left alone, the camera keeps sinking and the hand drifts */
+ else if(now-last>6000){idle=Math.min(1,idle+dt/4);const t=now/1000;zoomAt(innerWidth/2,innerHeight/2,Math.exp(idle*dt*Math.log(ZW)/24));
+  thT=.004+.014*Math.sin(t*.17)*idle;ksT=1+.025*Math.sin(t*.11+1)*idle}
+ if(Math.abs(th-thT)>1e-5||Math.abs(ks-ksT)>1e-5){th+=(thT-th)*.08;ks+=(ksT-ks)*.08;if(Math.abs(th-thT)<1e-5&&Math.abs(ks-ksT)<1e-5){th=thT;ks=ksT;dirty=true}else touched()}
+ {const t=meter();if(Math.abs(EX-t)>.002*t){EX+=(t-EX)*.05;dirty=true}}
+ if(dirty){dirty=false;shootPass()}showPass(now/1000)})(0);
+const im=new Image();im.onload=()=>{logo=tex(0,0,im);const k=document.createElement('canvas');AW=k.width=im.width;AH=k.height=im.height;const x=k.getContext('2d');x.drawImage(im,0,0);AL=x.getImageData(0,0,AW,AH).data;size()};im.src='logo.png';
+</script>
+</body>
+</html>

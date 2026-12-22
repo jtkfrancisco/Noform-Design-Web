@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Noform, lens</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16161B; overflow: hidden; }
+  canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../scope/mark.js"></script>
+<script src="../scope/song.js"></script>
+<script src="../scope/tube.js"></script>
+<script>
+/* Noform, lens: the scope's tube, filmed in a dark room. A camera ray-traces it as an object:
+   a curved faceplate (glass between two concentric spheres, rounded corners) with grained phosphor on its back,
+   Fresnel at the glass, light trapped in the glass lighting its rim, and the surface it stands on lit by the screen
+   and seen again in the curve of the glass. The lens is thin, and its stop is the Noform O (ring and stem), so
+   anything out of focus spreads into an O. Every value of light is exposed onto the palette as the scope is. */
+const EXPORT = /export/.test(location.search), SPP = EXPORT ? 128 : 24;
+const SONG = NF_SCOPE.render(), BAR = NF_SCOPE.BAR, T0 = 7 * BAR, DUR = NF_SCOPE.LEN - T0; // the sight lines, the word, the eye closing to a point
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: EXPORT });
+let W = 1080, H = 1920;
+if (!EXPORT) { const ch = Math.min(innerHeight, innerWidth * 16 / 9); cv.style.width = ch * 9 / 16 + 'px'; cv.style.height = ch + 'px'; W = 540; H = 960; }
+cv.width = W; cv.height = H;
+const tube = NF_TUBE(gl, SONG, 1080, 1920); // the phosphor always runs at film resolution
+const { lin, PAL } = tube;
+
+const pLens = tube.prog(tube.FULL, `#version 300 es
+precision highp float; in vec2 uv; out vec4 o;
+uniform sampler2D E; uniform sampler2D B1; uniform sampler2D B2; uniform sampler2D AVG;
+uniform vec3 C; uniform vec3 R; uniform vec3 U; uniform vec3 F; uniform vec2 tanH; uniform float focus; uniform float ap;
+uniform float ex; uniform vec3 cV; uniform vec3 cB; uniform vec3 cI; uniform vec2 res; uniform float seed;
+const float GT = .035, HX = .5, HY = .8888889, RF = 2.4, RIM = .035, YF = -1.11, IOR = 1.518;
+const vec3 CEN = vec3(0, 0, GT - RF);
+uint hs; float rnd(){ hs ^= hs << 13u; hs ^= hs >> 17u; hs ^= hs << 5u; return float(hs) / 4294967296.; }
+float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// the stop: the Noform O, an upright elliptical ring with its stem
+bool stop(vec2 a){ float o = dot(a / vec2(.8, 1.), a / vec2(.8, 1.)), i = dot(a / vec2(.56, .76), a / vec2(.56, .76));
+  return (o <= 1. && i >= 1.) || (abs(a.x) < .065 && i < 1.); }
+// phosphor: grains with their own efficiency
+float grain(vec2 p){ vec2 g = p * 1400., c = floor(g), f = fract(g) - .5; vec2 j = vec2(hash2(c), hash2(c + 7.)) - .5;
+  float d = length(f - j * .3); return (.85 + .3 * hash2(c + 3.)) * mix(1., smoothstep(.5, .3, d) * 1.6, .5); }
+float light(vec2 p){ vec2 q = vec2(p.x / (2. * HX) + .5, p.y / (2. * HY) + .5); vec4 e = texture(E, q);
+  return (e.r + e.g + .16 * texture(B1, q).r + .07 * texture(B2, q).r); }
+// the face's outline: a rounded rectangle (superellipse); < 1 inside
+float face(vec2 p, float m){ vec2 q = abs(p) / vec2(HX + m, HY + m); return pow(pow(q.x, 6.) + pow(q.y, 6.), 1. / 6.); }
+bool sphere(vec3 o, vec3 d, float r, out float t){ vec3 oc = o - CEN; float b = dot(oc, d), c = dot(oc, oc) - r * r, h = b * b - c;
+  if (h < 0.) return false; t = -b - sqrt(h); return t > 0.; }
+// the room is lit only by the screen: irradiance from the face (facing +z) onto a surface
+float lit(vec3 p, vec3 n, float avg){ vec3 s = -p; float d2 = dot(s, s); vec3 u = s * inversesqrt(d2);
+  return avg * max(0., dot(n, u)) * max(0., -u.z) / (d2 + .05); }
+float ground(vec3 o, vec3 d, float avg){ if (d.y >= 0.) return 0.; float t = (YF - o.y) / d.y; vec3 p = o + d * t;
+  return 5. * lit(p, vec3(0, 1, 0), avg) * smoothstep(3.5, 1., length(p.xz)); }
+float trace(vec3 o, vec3 d, float avg){
+  float t;
+  if (sphere(o, d, RF, t)) {
+    vec3 f = o + d * t; float m = face(f.xy, RIM);
+    if (m < 1.) {
+      vec3 n = normalize(f - CEN); float ci = -dot(d, n), Fr = .04 + .96 * pow(1. - ci, 5.);
+      // what the curve of the glass reflects: the lit surface below, the dim room behind the camera
+      vec3 r = reflect(d, n); float refl = r.y < 0. ? ground(f, r, avg) : .08 * avg;
+      vec3 dt = refract(d, n, 1. / IOR); float s = 0., t2;
+      vec3 f2 = f + dt * 1e-4;
+      if (sphere(f2, dt, RF - GT, t2)) { vec3 h = f2 + dt * t2; if (face(h.xy, 0.) < 1.) s = light(h.xy) * grain(h.xy); }
+      // light trapped in the faceplate runs to its edge
+      s += avg * 22. * smoothstep(.96, 1., m);
+      return s * (1. - Fr) + refl * Fr;
+    }
+  }
+  return ground(o, d, avg);
+}
+vec3 enc(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)); }
+void main(){
+  hs = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u + uint(seed) * 26699u | 1u;
+  float avg = texture(AVG, vec2(.5)).r, acc = 0.;
+  for (int k = 0; k < ${SPP}; k++) {
+    vec2 px = (gl_FragCoord.xy + vec2(rnd(), rnd()) - .5) / res * 2. - 1.;
+    vec3 dir = normalize(F + R * px.x * tanH.x + U * px.y * tanH.y);
+    vec2 a = vec2(0); for (int i = 0; i < 12; i++) { a = vec2(rnd() * 1.6 - .8, rnd() * 2. - 1.); if (stop(a)) break; }
+    vec3 L = C + (R * a.x + U * a.y) * ap, P = C + dir * (focus / dot(dir, F));
+    acc += trace(L, normalize(P - L), avg);
+  }
+  float Ex = acc / float(${SPP}) * ex;
+  vec3 c = mix(cV, cB, 1. - exp(-Ex));
+  c = mix(c, cI, smoothstep(2., 9., Ex));
+  o = vec4(enc(c) + (rnd() - .5) / 255., 1);
+}`);
+// everything the screen gives off, for the room and the light trapped in the glass
+const pAvg = tube.prog(tube.FULL, `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D t; out vec4 o;
+void main(){ float s = 0.; for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) s += texture(t, (vec2(x, y) + .5) / 32.).r; o = vec4(s / 1024., 0, 0, 1); }`);
+const avg = tube.target(1, 1);
+
+/* ---- three slow shots, cut on downbeats ---- */
+const ease = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u)), mix = (a, b, u) => a + (b - a) * u;
+const sub = (a, b) => a.map((v, i) => v - b[i]), nrm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function shot(t) {
+  if (t < 2 * BAR) { // the tube on its surface, the camera drifting round it as the sight lines arrive
+    const u = t / (2 * BAR), a = mix(-34, -16, u) * Math.PI / 180, r = mix(2.7, 2.45, u);
+    const C = [r * Math.sin(a), mix(0.2, 0.12, u), r * Math.cos(a)], tg = [0, -0.12, 0];
+    return { C, tg, fov: 46, focus: Math.hypot(...C), ap: 0.05 };
+  }
+  if (t < 3 * BAR) { // across the word, close and oblique, a band of focus sliding along it
+    const u = (t - 2 * BAR) / BAR, C = [-0.62 + 0.45 * u, 0.06, 0.78], tg = [-0.3 + 0.5 * u, 0, 0];
+    return { C, tg, fov: 30, focus: Math.hypot(...sub(C, tg)), ap: 0.06 };
+  }
+  // in towards the eye as it closes to a point; then the focus lets the point go, and it opens into the O
+  const lt = t - 3 * BAR, e = ease(lt / 4.6), C = [0.05 * (1 - e), -0.03, mix(2.3, 0.6, e)], tg = [0, 0, 0], d = Math.hypot(...C);
+  const r = ease((lt - 4.3) / 1.4);
+  return { C, tg, fov: mix(42, 30, e), focus: d * mix(1, 0.5, r), ap: mix(0.05, 0.09, r) };
+}
+
+function render(t, seed) {
+  const s = shot(t - T0), F = nrm(sub(s.tg, s.C)), R = nrm(cross(F, [0, 1, 0])), U = cross(R, F);
+  const ty = Math.tan(s.fov * Math.PI / 360), tx = ty * W / H;
+  gl.useProgram(pAvg); tube.tex(0, tube.b2, pAvg, 't'); tube.draw(avg, pAvg);
+  gl.useProgram(pLens); tube.tex(3, avg.t, pLens, 'AVG');
+  tube.tex(0, tube.E, pLens, 'E'); tube.tex(1, tube.b1, pLens, 'B1'); tube.tex(2, tube.b2, pLens, 'B2');
+  const u = (n, ...v) => gl[`uniform${v.length}f`](gl.getUniformLocation(pLens, n), ...v);
+  u('C', ...s.C); u('R', ...R); u('U', ...U); u('F', ...F); u('tanH', tx, ty); u('focus', s.focus); u('ap', s.ap);
+  u('ex', tube.exposure() * 0.32); u('res', W, H); u('seed', seed);
+  gl.uniform3fv(gl.getUniformLocation(pLens, 'cV'), lin(PAL.void)); gl.uniform3fv(gl.getUniformLocation(pLens, 'cB'), lin(PAL.blue)); gl.uniform3fv(gl.getUniformLocation(pLens, 'cI'), lin(PAL.ice));
+  tube.draw(null, pLens);
+}
+const warm = () => { tube.reset(T0 - 0.6); for (let t = T0 - 0.6; t < T0; t += 1 / 60) tube.frame(t); };
+warm();
+
+if (EXPORT) {
+  window.FRAMES = Math.round(DUR * 60);
+  window.step = i => { const t = T0 + (i + 1) / 60; tube.frame(t); render(t, i); gl.finish(); return true; };
+  window.ready = true;
+} else {
+  const n = Math.round(DUR * 60); let i = 0;
+  (function loop() { if (i % n === 0) warm(); const t = T0 + (i % n + 1) / 60; tube.frame(t); render(t, i); i++; requestAnimationFrame(loop); })();
+}
+</script>
+</body>
+</html>
