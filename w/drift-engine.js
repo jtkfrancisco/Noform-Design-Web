@@ -53,6 +53,11 @@ set(p,glide=.25,at){Object.assign(this.p,p);const{light,motion,voices,space,puls
 start(t){this.t0=t;this.nextChord=t+.01;this.nextStep=this.nextBeat=t+.02;this.hits=0;this.pb=this.bpm;const lo=[62,66,78,76,112,84][this.world];while(this.pb<lo)this.pb*=2;while(this.pb>=lo*2)this.pb/=2;this.nextDrop=t+.8;this.nodes.forEach(o=>o.start(t));this.dg.gain.setValueAtTime(0,t);this.dg.gain.linearRampToValueAtTime(.85,t+.25)}
 stop(t){this.nodes.forEach(o=>{try{o.stop(t)}catch{}})}
 tick(until){
+  // the clock ran on while we couldn't (a locked phone): pick up from now, never play the missed notes at once
+  const now=this.c.currentTime,missed=(x,len)=>x<now-.5?Math.ceil((now-x)/len):0;
+  if(this.nextChord<now-.5)this.nextChord=now+.01;if(this.nextDrop<now-.5)this.nextDrop=now+.1;
+  {const s=60/this.bpm/4,n=missed(this.nextStep,s);this.nextStep+=n*s;this.step+=n}
+  {const s=60/this.pb/4,n=missed(this.nextBeat,s);this.nextBeat+=n*s;this.hits+=n}
   while(this.nextChord<until){const d=(60/this.bpm)*[32,32,24,16,16,16,8,8][Math.min(7,this.p.motion*8|0)];this.chord(this.nextChord,d);this.nextChord+=d}
   while(this.nextStep<until){this.chop(this.nextStep,this.step);this.phrase(this.nextStep,this.step++);this.nextStep+=60/this.bpm/4}
   while(this.nextBeat<until){this.beat(this.nextBeat,this.hits++);this.nextBeat+=60/this.pb/4}
@@ -81,7 +86,7 @@ phrase(t,i){const r=this.r,p=this.p,b=60/this.bpm,s=i%16,g=this.prog[Math.max(0,
     if(i%64===32){const e=this.hit(t,5,9,.16,3.5,r()-.5),o=this.tone(t,'sawtooth',this.note(g+4),0,this.F('bandpass',1500,18,e),14);o.frequency.linearRampToValueAtTime(this.note(g+4)*1.03,t+12)}
     if(i%4===0&&r()<.5*busy)this.scrape(t+r()*b,6,.05,3600,.9,5)}
   if(w===3){ // tape: the same few bars going round, worn and warm, never quite steady
-    const u=i%64,n=this.loop||=[...Array(64)].map((_,x)=>x%16===0?1:x%16===7?+(r()<.6):x%16===10?+(r()<.75):0),q=this.prog[u>>4],tp=(f,dt,e,len,ww)=>{const o=this.tone(t,ww,f,dt,e,len),k=this.G(12+30*p.motion,o.detune);this.wow??=(()=>{const z=this.c.createOscillator(),y=this.c.createOscillator(),m=this.G(1),h=this.G(.3);z.frequency.value=.43;y.frequency.value=5.9;z.connect(m);y.connect(h);h.connect(m);z.start(t);y.start(t);this.nodes.push(z,y);return m})();this.wow.connect(k)};
+    const u=i%64,n=this.loop||=[...Array(64)].map((_,x)=>x%16===0?1:x%16===7?+(r()<.6):x%16===10?+(r()<.75):0),q=this.prog[u>>4],tp=(f,dt,e,len,ww)=>{const o=this.tone(t,ww,f,dt,e,len),k=this.G(12+30*p.motion,o.detune);this.wow??=(()=>{const z=this.c.createOscillator(),y=this.c.createOscillator(),m=this.G(1),h=this.G(.3);z.frequency.value=.43;y.frequency.value=5.9;z.connect(m);y.connect(h);h.connect(m);z.start(t);y.start(t);this.nodes.push(z,y);return m})();this.wow.connect(k);o.addEventListener('ended',()=>{try{this.wow.disconnect(k);k.disconnect()}catch{}})};
     if(n[u])[0,2,4,6].forEach((x,k)=>{let f=this.note(q+x);while(f>400)f/=2;const e=this.hit(t+k*.012,[0,1,1,2][k],s?1.8:3.2,.30,.018,(k-1.5)*.25);tp(f,-3,this.G(.7,e),5,'triangle');tp(f*2,4,this.G(.16,e),5,'sine');tp(f,6,this.G(.35,e),5,this.W.basin)});
     if(s===0||(s===10&&r()<.7)){const e=this.hit(t,3,2.4,.5,.02,0);tp(this.note(q)/2,0,e,5,'triangle')}
     const m=this.line[s];if(m!==null&&i%2===0&&(u>>4)%2){let f=this.note(q+m);while(f>560)f/=2;const e=this.hit(t,4,2,.24,.05,.3,.5);tp(f,0,e,4,'triangle')}

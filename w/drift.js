@@ -6,7 +6,7 @@ const WORLDS=['Hum','Choir','Metal','Tape','Motor','Signal'],$=i=>root.querySele
 const data=await(await fetch(new URL('engine.json',import.meta.url))).json();
 let now={p:{light:.42,motion:.34,voices:.6,space:.62,pulse:0},seed:7,w:0,m:{}},past=[];try{const x=JSON.parse(localStorage.getItem(LS));if(x&&KEYS.every(k=>x.p[k]>=0))now={w:0,m:{},...x}}catch{}
 const keep=()=>{try{localStorage.setItem(LS,JSON.stringify(now))}catch{}};
-let ctx=null,d=null,an=null,playing=false,timer;
+let ctx=null,d=null,an=null,playing=false,timer,off;
 // a row: hold it still, or give it two ends and a time and it travels between them, there and back
 const NAME={light:'Light',motion:'Motion',voices:'Layers',space:'Space',pulse:'Pulse'},TIMES=[0,4,12,40,120,300],say=s=>s<60?s+' s':s/60+' min',WAVE='<svg viewBox="0 0 26 14" aria-hidden="true"><path d="M1 7C4-1 9-1 13 7s9 8 12 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',row={},c01=v=>Math.max(0,Math.min(1,v));
 let T0=0;const clock=()=>ctx?ctx.currentTime-T0:0,value=(k,t,n=now)=>{const m=n.m[k];return m?(m.lo+m.hi)/2+(m.hi-m.lo)/2*Math.sin(2*Math.PI*t/m.s):n.p[k]};
@@ -21,13 +21,15 @@ function travel(){for(const k in now.m){const v=now.p[k]=value(k,clock());d?.set
 function show(){KEYS.forEach(paint);$('back').disabled=!past.length;[...$('world').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===now.w))}
 $('world').append(...WORLDS.map((n,i)=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{if(i===now.w)return;past.push(structuredClone(now));go({...structuredClone(now),w:i});if(!playing)play().catch(()=>{})};return b}));
 // each ring listens to one layer
-function build(){const old=d,oa=old?.master;d=new Drift(ctx,data,now.p,now.seed,now.w);const m=d.master=ctx.createGain();m.gain.value=0;d.out.connect(m);m.connect(ctx.destination);an={};for(const k of['drone','voices','mist','pulse']){const a=an[k]=ctx.createAnalyser();a.fftSize=2048;d.lay[k].connect(a)}d.dreadG.connect(an.drone);
-  const t=ctx.currentTime;T0=t;d.start(t+.02);d.tick(t+.6);m.gain.setValueAtTime(0,t);m.gain.linearRampToValueAtTime(1,t+.06);if(old){oa.gain.cancelScheduledValues(t);oa.gain.setValueAtTime(oa.gain.value,t);oa.gain.linearRampToValueAtTime(0,t+.14);old.stop(t+.2);setTimeout(()=>oa.disconnect(),300)}}
-async function play(){ctx??=new(window.AudioContext||window.webkitAudioContext)({latencyHint:'balanced'});await ctx.resume();if(!d)build();playing=true;$('play').textContent='Pause';clearInterval(timer);timer=setInterval(()=>{travel();d.tick(ctx.currentTime+(document.hidden?3:.5))},60);wake()}
-function pause(){playing=false;$('play').textContent='Play';clearInterval(timer);const g=d.master.gain,t=ctx.currentTime;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0,t+.5);setTimeout(()=>{if(!playing){ctx.suspend();g.cancelScheduledValues(0);g.setValueAtTime(1,ctx.currentTime)}},560)}
-$('play').onclick=()=>playing?pause():play().catch(()=>{});
-document.addEventListener('visibilitychange',()=>{if(playing)d.tick(ctx.currentTime+3)},{signal});
-function go(to){now=to;keep();show();if(d&&playing)build();else if(d){d.stop(ctx.currentTime);d=null}wake()}
+function retire(x){const g=x.master.gain,m=x.master,t=ctx.currentTime;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0,t+.14);x.stop(t+.2);setTimeout(()=>m.disconnect(),300)}
+function build(){const old=d;d=new Drift(ctx,data,now.p,now.seed,now.w);const m=d.master=ctx.createGain();m.gain.value=0;d.out.connect(m);m.connect(ctx.destination);an={};for(const k of['drone','voices','mist','pulse']){const a=an[k]=ctx.createAnalyser();a.fftSize=2048;d.lay[k].connect(a)}d.dreadG.connect(an.drone);
+  const t=ctx.currentTime;T0=t;d.start(t+.02);d.tick(t+.6);m.gain.setValueAtTime(0,t);m.gain.linearRampToValueAtTime(1,t+.06);if(old)retire(old)}
+async function play(){if(!ctx){ctx=new(window.AudioContext||window.webkitAudioContext)({latencyHint:'balanced'});ctx.addEventListener('statechange',revive)}await ctx.resume();clearTimeout(off);if(!d)build();else{const g=d.master.gain,t=ctx.currentTime;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(1,t+.06)}playing=true;$('play').textContent='Pause';clearInterval(timer);timer=setInterval(()=>{travel();d.tick(ctx.currentTime+(document.hidden?3:.5))},60);wake()}
+function pause(){playing=false;$('play').textContent='Play';clearInterval(timer);const g=d.master.gain,t=ctx.currentTime;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0,t+.5);off=setTimeout(()=>{if(!playing){ctx.suspend();g.cancelScheduledValues(0);g.setValueAtTime(1,ctx.currentTime)}},560)}
+function revive(){if(playing&&!document.hidden&&ctx.state!=='running')ctx.resume().catch(()=>{})}
+$('play').onclick=()=>playing&&ctx.state==='running'?pause():play().catch(()=>{});
+document.addEventListener('visibilitychange',()=>{if(playing){revive();d.tick(ctx.currentTime+3)}if(!document.hidden)wake()},{signal});
+function go(to){now=to;keep();show();if(d&&playing)build();else if(d){retire(d);d=null}wake()}
 // a new piece: another world, and settings from the whole of their range, not the middle of it
 const roll=(r=Math.random)=>{const w=(now.w+1+(r()*5|0))%6,e=()=>.5-.5*Math.cos(Math.PI*r()),m={},p={light:e(),motion:.96*e(),voices:.05+.95*e(),space:.98*e(),pulse:r()<(w===4?.25:.5)?0:.1+.9*r()};for(const k of['light','motion','voices','space'])if(r()<.4){const a=.15+.3*r();m[k]={lo:c01(p[k]-a),hi:c01(p[k]+a),s:TIMES[1+(r()*5|0)]}}return{w,m,p,seed:1+(r()*1e9|0)}};
 $('next').onclick=()=>{past.push(structuredClone(now));past=past.slice(-30);go(roll());if(!playing)play().catch(()=>{})};
@@ -56,5 +58,6 @@ function step(t){if(gone_)return;const gone=t-last,dt=Math.max(0,Math.min(.05,go
 let h=null;cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);h={x:e.clientX,y:e.clientY,l:now.p.light,m:now.p.motion,moved:false}};
 cv.onpointermove=e=>{if(!h)return;const dx=e.clientX-h.x,dy=e.clientY-h.y;if(!h.moved&&Math.hypot(dx,dy)<8)return;h.moved=true;const c=v=>Math.max(0,Math.min(1,v));for(const[k,v]of[['light',-(e.clientY-(h.py??h.y))/(H*.75)],['motion',(e.clientX-(h.px??h.x))/(W*.85)]]){const m=now.m[k];if(m){const s=Math.max(-m.lo,Math.min(1-m.hi,v));m.lo+=s;m.hi+=s}else{now.p[k]=c(now.p[k]+v);d?.set({[k]:now.p[k]},.1)}}h.px=e.clientX;h.py=e.clientY;keep();show();wake()};
 cv.onpointerup=()=>{if(h&&!h.moved)$('play').click();h=null};cv.onpointercancel=()=>h=null;
+if(LT)LT.onrestore=()=>wake();
 show();wake();
 return()=>{gone_=true;ac.abort();ro.disconnect();clearInterval(timer);playing=false;ctx?.close()}}

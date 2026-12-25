@@ -18,7 +18,7 @@ window.NoformLight=(()=>{
  const H=`float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y);}`;
  /* the screen, photographed */
- const SHOT=prog(`precision highp float;uniform vec2 P,S,OF;uniform float TH,KS,NORM,Z,LN;uniform sampler2D PIC;
+ const SHOT_FS=`precision highp float;uniform vec2 P,S,OF;uniform float TH,KS,NORM,Z,LN;uniform sampler2D PIC;
 const float K0=${K0},GAP=${GAP},EP=${EP};${H}
 float film(vec2 f){float sub=fract(f.x*3.);return mix(GAP,1.,smoothstep(.1,.16,sub)*(1.-smoothstep(.84,.9,sub))*smoothstep(.02,.05,f.y)*(1.-smoothstep(.95,.98,f.y)));}
 vec3 ch(float k){return k<.5?vec3(1,0,0):k<1.5?vec3(0,1,0):vec3(0,0,1);}
@@ -36,9 +36,9 @@ void main(){vec2 u=gl_FragCoord.xy,o=u-P*.5;
  float g=smoothstep(1.6,8.,Z);
  e=I+(e-I)*mix(.34,.9,g);float l=dot(e,vec3(.3,.5,.2)),li=dot(I,vec3(.3,.5,.2));
  e=mix(I*(l/max(li,.02))*.92+e*.08,e,g);
- gl_FragColor=vec4(e*vec3(.905,.985,.99),li);}`);
+ gl_FragColor=vec4(e*vec3(.905,.985,.99),li);}`;
  /* the phone: sharpening overshoot, lens glare, rolling refresh, soft grain left by noise reduction */
- const SHOW=prog(`precision highp float;uniform vec2 P,PT;uniform float t;uniform sampler2D T;${H}
+ const SHOW_FS=`precision highp float;uniform vec2 P,PT;uniform float t;uniform sampler2D T;${H}
 vec4 g(vec2 p){return texture2D(T,clamp(p,vec2(.5),P-.5)/PT);}
 vec3 lin(vec3 c){return pow(max(c,0.),vec3(2.2));}
 void main(){vec2 p=gl_FragCoord.xy;vec4 c=g(p);float b=0.,w=0.;
@@ -52,23 +52,28 @@ void main(){vec2 p=gl_FragCoord.xy;vec4 c=g(p);float b=0.,w=0.;
  float nl=mix(vn(m+fi*17.3),vn(m+(fi+1.)*17.3),fr)+.5*mix(vn(m*2.1+fi*5.1),vn(m*2.1+(fi+1.)*5.1),fr)-.75;
  vec3 nc=vec3(mix(vn(m*.7+fi*3.3+11.),vn(m*.7+(fi+1.)*3.3+11.),fr),mix(vn(m*.7+fi*3.3+23.),vn(m*.7+(fi+1.)*3.3+23.),fr),mix(vn(m*.7+fi*3.3+37.),vn(m*.7+(fi+1.)*3.3+37.),fr))-.5;
  col+=nl*.03*(.4+.6*sqrt(c.a))+nc*.018;
- gl_FragColor=vec4(clamp(col,0.,1.),1.);}`);
+ gl_FragColor=vec4(clamp(col,0.,1.),1.);}`;
  /* the film's average transmission, so a lit pixel is as bright as its picture */
  const ss=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v)};
  let t0=0,n=0;for(let i=0;i<300;i++)for(let j=0;j<100;j++){const x=(i+.5)/300,y=(j+.5)/100,u=(x*3)%1;t0+=GAP+(1-GAP)*ss(.1,.16,u)*(1-ss(.84,.9,u))*ss(.02,.05,y)*(1-ss(.95,.98,y));n++}
  const NORM=3/(t0/n);
- gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
  const texP=t=>{gl.bindTexture(gl.TEXTURE_2D,t);for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v)};
- const scr=gl.createTexture();texP(scr);
- const photo=gl.createTexture(),fb=gl.createFramebuffer();let PW=0,PH=0;
+ /* everything the graphics card holds: made again if Android takes it away */
+ let SHOT,SHOW,scr,photo,fb,PW=0,PH=0;
+ const build=()=>{SHOT=prog(SHOT_FS);SHOW=prog(SHOW_FS);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  scr=gl.createTexture();texP(scr);photo=gl.createTexture();fb=gl.createFramebuffer();PW=PH=0};
+ build();
  const U=(p,n)=>gl.getUniformLocation(p,n);
  const randn=()=>{let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(6.2832*v)};
  const HS=[.0025,.0018,.35,.35],HT=[1.6,2.2,1.1,1.3];
- return {K0,ok:!!gl,
+ cv.addEventListener('webglcontextlost',e=>e.preventDefault());
+ cv.addEventListener('webglcontextrestored',()=>{build();api.onrestore?.()});
+ const api={K0,ok:!!gl,
   size:(W,H)=>[Math.ceil(W*K0*1.05)+4,Math.ceil(H*K0*1.05)+4],
   /* where a point of the photo (W x H) falls on the screen (SW x SH) */
   toScreen:(p,W,H,SW,SH,v)=>p&&[(p[0]-W/2)*K0/(v?v.Z:1)+SW/2+(v?v.V[0]:0),(p[1]-H/2)*K0/(v?v.Z:1)+SH/2+(v?v.V[1]:0)],
-  shoot(src,dst,t,dt,hand,ptr,v){const Z=v?v.Z:1,V=v?v.V:[0,0];const W=dst.width,Hh=dst.height;if(!W||!Hh)return;
+  shoot(src,dst,t,dt,hand,ptr,v){const Z=v?v.Z:1,V=v?v.V:[0,0];const W=dst.width,Hh=dst.height;if(!W||!Hh||gl.isContextLost())return;
    /* the hand: angle, distance and position sway on a damped spring pushed by random force; the finger aims it */
    if(!hand.x){hand.x=[0,0,0,0];hand.v=[0,0,0,0]}
    for(let i=0;i<4;i++){const T=HT[i];hand.v[i]+=(-hand.x[i]/(T*T)-2*hand.v[i]/T)*dt+HS[i]*2/Math.pow(T,1.5)*Math.sqrt(dt)*randn();hand.x[i]+=hand.v[i]*dt}
@@ -82,4 +87,5 @@ void main(){vec2 p=gl_FragCoord.xy;vec4 c=g(p);float b=0.,w=0.;
    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,Hh);gl.useProgram(SHOW);gl.bindTexture(gl.TEXTURE_2D,photo);gl.uniform1i(U(SHOW,'T'),0);
    gl.uniform2f(U(SHOW,'P'),W,Hh);gl.uniform2f(U(SHOW,'PT'),PW,PH);gl.uniform1f(U(SHOW,'t'),t);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-   dst.getContext('2d').drawImage(cv,0,PH-Hh,W,Hh,0,0,W,Hh)}}})();
+   dst.getContext('2d').drawImage(cv,0,PH-Hh,W,Hh,0,0,W,Hh)}};
+ return api})();
